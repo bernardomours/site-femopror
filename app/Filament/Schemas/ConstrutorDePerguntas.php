@@ -32,7 +32,7 @@ class ConstrutorDePerguntas
     {
         return Repeater::make($nome)
             ->label('Páginas do formulário')
-            ->helperText('A primeira página é sempre "Seus dados" (nome, e-mail, WhatsApp e igreja). Adicione aqui as páginas seguintes — por exemplo "Informações adicionais" e "Documentos". Sem nenhuma, o formulário fica em uma tela só.')
+            ->helperText('A primeira página é sempre "Seus dados" (nome, e-mail, WhatsApp e igreja). Adicione aqui as páginas seguintes, por exemplo "Informações adicionais" e "Documentos". Sem nenhuma, o formulário fica em uma tela só.')
             ->addActionLabel('Adicionar página')
             ->schema([
                 TextInput::make('title')
@@ -46,7 +46,7 @@ class ConstrutorDePerguntas
 
                 TextInput::make('description')
                     ->label('Explicação')
-                    ->placeholder('Opcional — aparece abaixo do título, para quem se inscreve')
+                    ->placeholder('Opcional, aparece abaixo do título para quem se inscreve')
                     ->maxLength(255),
             ])
             ->columns(2)

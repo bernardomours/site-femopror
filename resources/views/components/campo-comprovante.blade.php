@@ -63,7 +63,7 @@
                 if (! this.enviando) return
 
                 this.enviando = false
-                this.erro = 'O envio travou no meio do caminho. Tente de novo — se repetir, o arquivo pode estar grande demais para o servidor: mande um print da tela do banco ou o PDF do comprovante. Se ainda assim não for, recarregue a página e entre de novo.'
+                this.erro = 'O envio não foi concluído. Tente novamente. Se o problema persistir, o arquivo pode exceder o limite do servidor: envie um print da tela do banco ou o PDF do comprovante. Caso continue, recarregue a página e entre novamente.'
             }, 20000)
         },
 
@@ -102,7 +102,7 @@
      x-on:livewire-upload-start="erro = ''; enviando = true; progresso = 0; vigiar()"
      x-on:livewire-upload-finish="pararVigia(); enviando = false; progresso = 100"
      x-on:livewire-upload-cancel="pararVigia(); enviando = false"
-     x-on:livewire-upload-error="pararVigia(); enviando = false; erro = 'Não conseguimos enviar o arquivo. Confira sua conexão e tente de novo — se continuar, tente pelo Wi-Fi ou envie um arquivo menor.'"
+     x-on:livewire-upload-error="pararVigia(); enviando = false; erro = 'Não foi possível enviar o arquivo. Verifique sua conexão e tente novamente. Se persistir, use uma rede Wi-Fi ou envie um arquivo menor.'"
      x-on:livewire-upload-progress="progresso = $event.detail.progress; vigiar()"
      class="relative rounded-xl border-2 border-dashed bg-gray-50 p-4 text-center"
      :class="erro ? 'border-red-300' : '@error($campo) border-red-300 @else border-gray-200 @enderror'">

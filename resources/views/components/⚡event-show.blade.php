@@ -204,6 +204,28 @@ new #[Layout('layouts.public')] class extends Component {
     }
 
     /**
+     * A delegação em que a UMP desta pessoa já a inscreveu, se houver.
+     *
+     * Um congresso recebe gente por dois caminhos que não se falavam: a
+     * delegação oficial, enviada pelo `/ump`, e esta página. Dava para entrar
+     * pelos dois — e aí a pessoa conta duas vezes no painel e **paga duas
+     * vezes**, porque a UMP já pagou o lote com ela dentro.
+     *
+     * O casamento é por conta **ou** e-mail, a mesma regra do outro lado
+     * (`App\Support\InscricaoDuplicada`): a UMP cadastra a delegação antes de o
+     * jovem criar o acesso, então nem todo delegado tem `user_id` na hora.
+     */
+    #[Computed]
+    public function delegacao(): ?\App\Models\Delegate
+    {
+        if (! $user = auth()->user()) {
+            return null;
+        }
+
+        return \App\Support\InscricaoDuplicada::delegacaoDe($this->eventId, $user);
+    }
+
+    /**
      * O total da etapa 1, recalculado enquanto a pessoa escolhe.
      *
      * Sai SEMPRE das opções cadastradas no evento, casando o rótulo escolhido
@@ -273,6 +295,23 @@ new #[Layout('layouts.public')] class extends Component {
         abort_unless($evento->acceptsRegistrations(), 403, 'As inscrições para este evento não estão abertas.');
 
         $existente = $this->inscricao;
+
+        /*
+         * Já está na delegação oficial da UMP: inscrever-se de novo aqui a faz
+         * pagar duas vezes — a UMP já pagou o lote com ela dentro — e a conta
+         * em dobro no painel da secretaria.
+         *
+         * A trava é aqui, e não só no painel que a tela mostra: método de
+         * componente Livewire é endereçável por /livewire/update mesmo sem
+         * botão nenhum em tela. Quem já tem inscrição individual passa — ela
+         * existe, o dinheiro já se moveu, e o caminho de desfazer é a
+         * secretaria.
+         */
+        if (! $existente && $this->delegacao) {
+            $this->addError('name', 'Sua UMP já realizou sua inscrição neste congresso. Para qualquer alteração, procure a diretoria da sua UMP.');
+
+            return;
+        }
 
         // Inscrição com comprovante (ou já confirmada) não volta a ser editada:
         // mudar a modalidade mudaria o valor de um PIX que já foi pago.
@@ -388,7 +427,7 @@ new #[Layout('layouts.public')] class extends Component {
         // Falha de armazenamento NÃO pode marcar a inscrição como enviada:
         // a pessoa veria "sucesso" e a tesouraria abriria um registro sem anexo.
         if (! $caminho) {
-            $this->addError('receipt', 'Não conseguimos guardar seu comprovante agora. Tente de novo em instantes — sua inscrição continua salva.');
+            $this->addError('receipt', 'Não foi possível salvar o comprovante no momento. Tente novamente em instantes. Sua inscrição permanece salva.');
 
             return;
         }
@@ -992,6 +1031,42 @@ new #[Layout('layouts.public')] class extends Component {
                             @endif
 
                             <a href="{{ route('dashboard') }}" class="mx-auto inline-flex items-center justify-center gap-2 rounded-full bg-green-900 px-6 py-3 font-bold text-white shadow-md transition-colors hover:bg-green-800">
+                                Ver minhas inscrições
+                            </a>
+                        </div>
+
+                    {{--
+                        Já inscrito pela delegação oficial da UMP.
+
+                        Vem antes de "inscrições encerradas" de propósito: para
+                        quem está nesta situação, saber que a vaga já existe é
+                        mais útil do que saber que o prazo fechou.
+
+                        Só aparece para quem NÃO tem inscrição individual — quem
+                        tem cai nos blocos acima, que mostram a dela.
+                    --}}
+                    @elseif($this->delegacao)
+                        <div class="bg-green-50 border-2 border-green-100 rounded-2xl p-10 text-center h-full flex flex-col items-center justify-center">
+                            <div class="w-16 h-16 bg-white shadow-sm text-green-700 rounded-full flex items-center justify-center mb-4">
+                                <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                            </div>
+
+                            <h3 class="text-xl font-bold text-gray-900 mb-2">Sua UMP já realizou sua inscrição</h3>
+
+                            <p class="text-gray-600 text-sm max-w-sm">
+                                Você consta na delegação
+                                @if($this->delegacao->congressSubscription?->church?->name)
+                                    da {{ $this->delegacao->congressSubscription->church->name }}
+                                @endif
+                                como <strong>{{ $this->delegacao->type === 'visitante' ? 'visitante' : 'delegado' }}</strong>.
+                                O envio do pagamento é feito pela diretoria da sua UMP.
+                            </p>
+
+                            <p class="text-gray-400 text-xs max-w-sm mt-3">
+                                Para qualquer alteração, procure a diretoria da sua UMP.
+                            </p>
+
+                            <a href="{{ route('dashboard') }}" class="mt-6 inline-flex items-center justify-center gap-2 rounded-full bg-green-900 px-6 py-3 font-bold text-white shadow-md transition-colors hover:bg-green-800">
                                 Ver minhas inscrições
                             </a>
                         </div>

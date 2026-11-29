@@ -46,7 +46,7 @@
         <x-filament::section>
             <p style="font-size: 0.875rem; color: rgb(107,114,128);">
                 Nenhuma inscrição registrada neste evento ainda. Assim que a primeira
-                chegar, os gráficos aparecem aqui — um para cada pergunta do formulário.
+                chegar, os gráficos aparecem aqui, um para cada pergunta do formulário.
             </p>
         </x-filament::section>
     @else

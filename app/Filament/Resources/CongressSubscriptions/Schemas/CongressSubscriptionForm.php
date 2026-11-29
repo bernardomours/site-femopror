@@ -2,6 +2,7 @@
 
 namespace App\Filament\Resources\CongressSubscriptions\Schemas;
 
+use App\Models\CongressDocument;
 use App\Models\CongressSubscription;
 use Filament\Forms\Components\Placeholder;
 use Filament\Schemas\Schema;
@@ -93,7 +94,11 @@ class CongressSubscriptionForm
                         ->schema([
                             TextInput::make('document_type')
                                 ->label('Tipo de Documento')
-                                ->formatStateUsing(fn ($state) => strtoupper($state)),
+                                // Era `strtoupper()`, então a secretaria lia
+                                // `TESOURARIA` no meio de um formulário em
+                                // português — e `ESTATISTICO`, sem acento,
+                                // assim que um tipo novo entrasse.
+                                ->formatStateUsing(fn ($state) => CongressDocument::tipoLabel($state)),
                             
                             FileUpload::make('file_path')
                                 ->label('Arquivo (PDF)')

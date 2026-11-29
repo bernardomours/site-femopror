@@ -20,7 +20,7 @@
                     </svg>
                     <p class="text-sm leading-relaxed text-gray-600">
                         Complete seu perfil com a <strong class="font-medium text-gray-900">igreja</strong> e o
-                        <strong class="font-medium text-gray-900">WhatsApp</strong> — assim as próximas inscrições já vêm preenchidas.
+                        <strong class="font-medium text-gray-900">WhatsApp</strong>. As próximas inscrições já virão preenchidas.
                     </p>
                 </div>
 

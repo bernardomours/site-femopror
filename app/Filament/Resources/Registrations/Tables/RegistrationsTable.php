@@ -43,7 +43,7 @@ class RegistrationsTable
                 TextColumn::make('amount_paid')
                     ->label('Valor')
                     ->money('BRL')
-                    ->placeholder('—')
+                    ->placeholder('-')
                     ->sortable()
                     ->description('cobrado na inscrição'),
 

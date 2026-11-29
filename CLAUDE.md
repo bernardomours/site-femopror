@@ -12,7 +12,8 @@ inscreve sozinho quanto a **delegação oficial que cada UMP envia para o congre
 ## Stack
 
 PHP 8.4 · Laravel 13 · **Livewire 4** (componentes de arquivo único, com o prefixo `⚡`) ·
-Filament 5 (dois painéis) · Tailwind 3 + Alpine · SQLite em dev · Hostinger em produção.
+Filament 5 (dois painéis) · Tailwind 3 + Alpine · SQLite em dev · Hostinger em produção ·
+**dompdf** (`barryvdh/laravel-dompdf`) para a lista de inscritos do congresso.
 
 ---
 
@@ -561,10 +562,104 @@ por `getEloquentQuery()`. Depois de **aprovada**, fica somente leitura
 reescreveria o que a secretaria já conferiu. Sem exclusão, nem individual nem em massa:
 apagar leva delegados e documentos em cascata.
 
+#### Os tipos de relatório vêm de `CongressDocument::tipos()`
+
+Credencial dos Delegados, Relatório de Atas, do Presidente, de Tesouraria, **Financeiro** e
+**Estatístico**. A chave (`financeiro`) é o que vai para o banco e não muda; o rótulo é o que
+aparece na tela.
+
+**A lista estava em dois lugares e só um deles era uma lista.** O `/ump` tinha as opções
+escritas no `Select`; o painel da federação imprimia a chave crua em caixa alta
+(`strtoupper()`), então a secretaria lia **`TESOURARIA`** no meio de um formulário em
+português — e leria `ESTATISTICO`, sem acento, no primeiro tipo novo. Acrescentar um tipo e
+esquecer o outro lado não quebra nada: só mostra errado, e para quem não cadastrou.
+
+- **`tipoLabel()` devolve a própria chave quando ela não está na lista.** Documento gravado
+  antes de um tipo ser renomeado continua no banco; sem o fallback seria `match` sem
+  `default`, que derruba a tela inteira no primeiro registro antigo.
+- **Tipo fora da lista é recusado pelo próprio `Select`**, que valida contra as opções — um
+  `->in()` explícito ali é linha morta (verificado por mutação: removê-lo não quebra teste
+  nenhum). Quem guarda o comportamento é `DocumentosDoCongressoTest`.
+- A seção é **`columnSpanFull()`**: em meia tela ela fica com ~430px, o repeater divide por 3,
+  e sobram ~115px para o select — "Credencial dos Delegados" quebrava em três linhas.
+
+> O repeater de documentos **abre sem nenhuma linha** no Create, e não é escolha: repeater com
+> `->relationship()` é hidratado pela relação e ignora `defaultItems()`/`default()`, a mesma
+> armadilha que obrigou o presidente a entrar na delegação pelo `fillForm()`. Ou seja, a UMP
+> clica "Adicionar Documento" uma vez por relatório.
+
 **A delegação já abre com o próprio presidente na lista.** Ele vai ao congresso como qualquer
 outro, mas precisava se digitar — e, esquecendo, ficava de fora da delegação que ele mesmo
 enviou: sumia da contagem da secretaria e do painel. O e-mail preenchido é o da conta, e isso
 basta para o vínculo, porque `Delegate::booted()` casa delegado com usuário por e-mail.
+
+#### "Já tem conta no site?" — o atalho que preenche nome e e-mail
+
+Cada linha da delegação tem um select com **quem já tem conta e escolheu esta UMP no perfil**
+(`users.church_id`). Escolhendo, nome e e-mail vêm da conta; quem ainda não tem conta
+continua sendo digitado à mão — que é o caso normal, a UMP manda a delegação antes de os
+jovens criarem acesso.
+
+O ganho não é digitar menos. **Errar uma letra no e-mail é o erro caro aqui:** o vínculo é
+fechado por e-mail, então ele não fecha, e a pessoa não vê a própria inscrição no portal —
+nem ela nem a UMP descobrem até alguém reclamar.
+
+- **A igreja sai de `auth()`, nunca do formulário** (`membrosDaMinhaUmp()`). Listar por um id
+  vindo da tela deixaria o presidente enxergar os membros de outra UMP, e a lista de quem é
+  de cada igreja não é dele. `church_id` nulo — o admin da federação, que também alcança este
+  painel — devolve lista vazia em vez de todo mundo, e o select some da tela.
+- **O id escolhido é reconferido contra a própria UMP** antes de preencher
+  (`membroDaMinhaUmp()`): ele viaja no estado do Livewire como `status` e `church_id` já
+  viajaram.
+- **O e-mail entra no rótulo** (`Bernardo (b@b)`). Não é enfeite: no banco de desenvolvimento
+  já há três "Bernardo" na mesma igreja, e sem o e-mail a escolha é no chute.
+- **O atalho só preenche.** Quem define `user_id` continua sendo o e-mail gravado, no model —
+  assim ele não vira um segundo caminho para gravar a coluna que dá acesso à inscrição. O
+  `dehydrated(false)` declara isso, mas **não é a trava**: a chave já seria descartada por
+  estar fora do `$fillable` de `Delegate` (verificado por mutação). Quem guarda o
+  comportamento é `DelegadoComContaTest`, que troca o e-mail depois de escolher da lista e
+  confere que o vínculo seguiu o e-mail.
+
+> A seção da Delegação é `columnSpanFull()` pelo mesmo motivo da de documentos: em meia tela
+> os três campos ficam estreitos demais.
+
+#### A mesma pessoa pelos dois caminhos — `App\Support\InscricaoDuplicada`
+
+O congresso recebe gente por dois caminhos que não se falavam: a **delegação** pelo `/ump` e
+a **inscrição individual** pela página do evento. Dava para entrar pelos dois, e aí:
+
+- o painel conta a pessoa **duas vezes** — `CongressStatsWidget` soma
+  `delegados + visitantes da UMP + inscritos pelo site`;
+- ela **paga duas vezes**: a UMP paga o lote com ela dentro, e ela já mandou o PIX da
+  inscrição individual.
+
+As duas pontas perguntam ao mesmo lugar, com a mesma regra de casamento (**conta ou
+e-mail** — a UMP cadastra a delegação antes de o jovem criar o acesso, então nem todo
+delegado tem `user_id`). Duas implementações divergiriam, e o sintoma seria uma ponta barrar
+e a outra deixar passar, que é o furo de hoje.
+
+| Onde | O que acontece |
+|---|---|
+| Lista "Já tem conta no site?" | o rótulo vira *"Fulano (email) — já se inscreveu pelo site"* |
+| Envio da delegação (Criar e Editar) | recusado, com a mensagem **no campo de e-mail daquela linha** |
+| Página do evento | painel *"Sua UMP já te inscreveu"* no lugar do formulário, e `salvarDados()` recusa |
+
+Três coisas que custaram para descobrir:
+
+- **A trava do `/ump` não pode morar em `mutateFormDataBeforeCreate()`.** Repeater com
+  `->relationship()` é salvo **depois** do registro, pela relação, e seus dados são retirados
+  do `$data` que chega ao hook — lá chegam só `event_id` e `receipt_path` (instrumentei o
+  hook para imprimir as chaves). Uma trava escrita ali não roda, e nenhum teste de "não
+  gravou" acusa, porque o save falha por outro motivo.
+- **Erro de repeater não tem onde ser desenhado.** Com a regra no repeater inteiro, o save
+  era recusado e **nada aparecia na tela** — recusa silenciosa, que é o pior resultado. A
+  regra vive no `TextInput` do **e-mail**, e a mensagem cai na linha da pessoa certa.
+- **O recorte é por evento.** Inscrição numa Copa não diz nada sobre o congresso, e delegado
+  do congresso passado não é delegado deste.
+
+> **Duplicidade que já está no banco não é desfeita pela tela.** Quem já tem inscrição
+> individual continua vendo a dela na página do evento: o dinheiro já se moveu, e sumir com
+> ela seria pior. Desfazer é caso para a secretaria.
 
 É **preenchimento, não imposição**: dá para apagar a linha, porque há presidente que organiza
 sem ir. Forçar no save desfaria a escolha sem avisar.
@@ -625,6 +720,46 @@ congresso.
 - O widget de estatísticas recorta pelo **congresso mais recente**. Somava todos os
   congressos de todos os anos, então o número só crescia e nunca respondia "quantos vêm
   neste?".
+
+#### "Emitir documento com inscritos" — a lista de assinaturas
+
+Botão no topo de **Inscrição - Congresso**. Pergunta o congresso (o painel guarda os de anos
+anteriores, e emitir o errado só apareceria com a folha impressa na mão) e abre em aba nova
+um PDF com os inscritos **separados por igreja** e uma linha para cada assinatura.
+
+`App\Support\ListaDeInscritos` monta os dados, `InscritosPdfController` renderiza
+`resources/views/pdf/inscritos-congresso.blade.php`.
+
+- **Junta as duas origens**: a delegação enviada pelo `/ump` e a inscrição individual feita
+  na página do evento. Com uma só, metade das pessoas ficaria sem linha para assinar.
+- **Duplicidade já gravada vira uma linha só.** As duas pontas hoje barram o caso novo (ver
+  `InscricaoDuplicada`), mas o que já está no banco continua lá, e a pessoa teria duas
+  linhas. Fica a da delegação, que é o documento oficial que a UMP enviou.
+- **A categoria de quem veio pelo site sai da resposta** ("Você vai como delegado ou
+  visitante?"), porque no congresso ela é pergunta, não coluna. A busca é pela pergunta que
+  fala de delegado **e** de visitante, então um congresso que redigiu o texto com outras
+  palavras continua funcionando. Sem resposta, sai "Não informado" — coluna em branco na
+  folha impressa parece erro de geração.
+- Igrejas ordenadas ignorando o prefixo "Igreja Presbiteriana", igual à home; quem não
+  informou igreja cai num grupo próprio, **no fim**.
+- A rota confere `is_admin` no controller: a folha traz o nome de todo inscrito de todas as
+  igrejas, e é endereçável por quem souber a URL. Presidente de UMP não baixa.
+
+Duas coisas do dompdf que custaram caro:
+
+- **Fonte nativa, não embutida.** Com `DejaVu Sans` o dompdf embute a fonte inteira e o teste
+  derrubou o processo do PHPUnit estourando 128 MB. `helvetica` é fonte nativa do PDF, cobre
+  todo o português (acentos e `º`) e não é embutida. Com 500 pessoas em 20 igrejas, o pico
+  ficou em 82 MB e o arquivo em 55 KB.
+- **Sem flexbox e sem grid.** O layout é tabela e estilo inline, como nos e-mails. A linha de
+  assinatura é uma célula com `border-bottom` mais forte que o separador de linha; uma
+  fileira de `_` não acompanha a largura da coluna. E `page-break-inside: avoid` no bloco da
+  igreja, senão o nome dela fica sozinho no pé da página.
+
+> **`EloquentCollection::map()` numa coleção VAZIA continua sendo `EloquentCollection`** (com
+> itens, ela vira coleção base). O `merge()` dessa classe chama `getKey()` em cada item, e
+> com arrays isso é fatal — só no caso sem nenhum delegado, que é justamente o congresso que
+> ainda não recebeu delegação. Daí o `->toBase()` nas duas consultas.
 
 #### Acompanhamento — a home do painel
 
@@ -692,6 +827,10 @@ Decisões que não são óbvias:
 | `FormularioEmPaginasTest` | o formulário em páginas: "Seus dados" sempre primeiro, evento sem páginas em tela única, cada página mostrando só as próprias perguntas, avanço validando só a página atual, voltar preservando o digitado, clique no passo só voltando, percurso inteiro gravando todas as respostas, alterar dados em tela única, indicador listando páginas + pagamento (e compacto no celular), pergunta órfã não sumindo |
 | `ExibicaoDeRespostasTest` | resposta de arquivo virando link assinado e não caminho cru, rótulo por tipo (PDF/HEIC/outro), pergunta renomeada sem regredir, checkbox como lista, e o caminho fora do texto visível nas três telas: Minhas inscrições, página do evento e painel da diretoria |
 | `DelegacaoDoPresidenteTest` | o presidente na própria delegação (formulário já abrindo com ele, gravado junto, amarrado à conta por e-mail, podendo se tirar, edição não duplicando) e o registro de quem enviou (gravado do servidor, fora do schema do formulário, exibido no painel, e inscrição antiga dizendo "não registrado" em vez de chutar) |
+| `DocumentosDoCongressoTest` | os relatórios da UMP: financeiro e estatístico na lista sem derrubar os antigos, tipo fora da lista não quebrando a tela, o presidente enviando os dois, as opções aparecendo no formulário, tipo forjado recusado, e a secretaria lendo o nome do relatório em vez da chave crua |
+| `DelegadoComContaTest` | o atalho "Já tem conta no site?": a lista só com membros da própria UMP (fora quem é de outra e quem não escolheu igreja), escolher preenchendo nome e e-mail, id de outra UMP não preenchendo nada, o caminho inteiro gravando o delegado vinculado, o vínculo seguindo o e-mail e não a escolha, quem não tem conta digitado à mão e amarrado quando a conta nasce, e admin sem igreja não vendo o atalho |
+| `InscricaoDuplicadaTest` | a mesma pessoa pelos dois caminhos: a lista do `/ump` marcando quem já se inscreveu sozinho (e só neste congresso), envio recusado no Criar e no Editar com o erro na linha da pessoa, delegação limpa passando; e do lado do site, o painel "Sua UMP já te inscreveu" no lugar do formulário, `salvarDados()` recusando mesmo forçado, casamento por e-mail para delegado sem conta, quem está fora se inscrevendo normalmente, duplicidade já gravada não escondendo a inscrição da pessoa, e delegação de outro congresso não bloqueando |
+| `ListaDeInscritosTest` | o documento de assinaturas: delegação e inscrição pelo site na mesma lista, um grupo por igreja na ordem da home, participantes em ordem alfabética, categoria do delegado vinda da UMP e a de quem veio pelo site vinda da resposta (com "Não informado" quando falta), duplicidade já gravada virando uma linha só, sem-igreja num grupo no fim, recorte de um congresso só, evento vazio não quebrando, o PDF saindo para a diretoria e barrado para usuário comum, presidente de UMP e deslogado, e o botão na listagem apontando para o congresso escolhido |
 | `EdicaoDeUsuarioTest` | os cargos gravados pelo painel: marcar e desmarcar presidente persistindo, promover a admin, criar já com cargo, o cargo liberando mesmo o painel da UMP, voltar para a listagem ao salvar, e as travas que continuam (cargo fora do mass assignment, último admin não rebaixado) |
 | `PixPayloadTest` | estrutura do BR Code, valor, normalização de acento/tamanho, CRC |
 
@@ -986,6 +1125,15 @@ lança exceção se `APP_ENV=production` — ele criava um admin com e-mail `a@a
 `git pull` sozinho **não basta**: `vendor/`, `public/build/` e as migrations ficam fora do
 git. A ordem é backup do banco → `composer install --no-dev` → `npm ci && npm run build` →
 `php artisan migrate --force` → `optimize:clear` e recache.
+
+> O `composer install` passou a ser obrigatório também por causa do **dompdf**, que entrou
+> para a lista de inscritos do congresso. Sem ele, o botão "Emitir documento com inscritos"
+> devolve erro de classe não encontrada.
+
+> **`storage/fonts/` existe no repositório só por um `.gitignore`.** É onde o dompdf grava
+> cache de fonte. Hoje a lista usa `helvetica`, que é nativa do PDF e não precisa de
+> gravação — mas se um dia alguém trocar a fonte, a pasta ausente viraria erro só em
+> produção. Diretório versionado custa um arquivo e evita isso.
 
 > A migration `add_unique_registration_per_user_and_event` **apaga duplicatas** de inscrição
 > antes de criar o índice (preserva sempre a de pagamento confirmado; no empate, a mais

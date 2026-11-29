@@ -80,7 +80,7 @@ class MinhaDiretoria extends Page
     {
         return $schema->components([
             Section::make('Diretoria em exercício')
-                ->description('Estes nomes aparecem na página pública da sua UMP. Só o presidente é obrigatório — deixe em branco os cargos que a sua diretoria não tem.')
+                ->description('Estes nomes aparecem na página pública da sua UMP. Apenas o presidente é obrigatório. Deixe em branco os cargos que a sua diretoria não possui.')
                 ->columns(2)
                 ->schema([
                     TextInput::make('president_name')

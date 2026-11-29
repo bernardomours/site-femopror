@@ -55,14 +55,14 @@ class FormTemplateResource extends Resource
                 ->schema([
                     TextInput::make('name')
                         ->label('Nome do modelo')
-                        ->placeholder('Ex: Congresso — padrão')
+                        ->placeholder('Ex: Congresso padrão')
                         ->required()
                         ->maxLength(255)
                         ->unique(ignoreRecord: true),
 
                     TextInput::make('description')
                         ->label('Descrição')
-                        ->placeholder('Opcional — para quem for escolher depois')
+                        ->placeholder('Opcional, aparece para quem for escolher o modelo')
                         ->maxLength(255),
                 ]),
 
@@ -86,7 +86,7 @@ class FormTemplateResource extends Resource
 
                 TextColumn::make('description')
                     ->label('Descrição')
-                    ->placeholder('—')
+                    ->placeholder('-')
                     ->wrap()
                     ->toggleable(),
 

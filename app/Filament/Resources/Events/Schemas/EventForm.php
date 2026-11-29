@@ -144,7 +144,7 @@ class EventForm
                             ->schema([
                                 TextInput::make('nome')
                                     ->label('Nome do modelo')
-                                    ->placeholder('Ex: Congresso — padrão')
+                                    ->placeholder('Ex: Congresso padrão')
                                     ->required()
                                     ->maxLength(255)
                                     /*
@@ -170,7 +170,7 @@ class EventForm
 
                                 TextInput::make('descricao')
                                     ->label('Descrição')
-                                    ->placeholder('Opcional — para quem for escolher depois')
+                                    ->placeholder('Opcional, aparece para quem for escolher o modelo')
                                     ->maxLength(255),
                             ])
                             ->action(function (array $data, Get $get): void {
@@ -202,7 +202,7 @@ class EventForm
 
                     ConstrutorDePerguntas::repeater('custom_fields')
                         ->label('Perguntas personalizadas para este evento')
-                        ->helperText('Nome, e-mail, WhatsApp e igreja já são perguntados automaticamente — não repita aqui.'),
+                        ->helperText('Nome, e-mail, WhatsApp e igreja já são solicitados automaticamente. Não é necessário repeti-los aqui.'),
                 ]),
             ]);
     }
