@@ -562,11 +562,29 @@ por `getEloquentQuery()`. Depois de **aprovada**, fica somente leitura
 reescreveria o que a secretaria já conferiu. Sem exclusão, nem individual nem em massa:
 apagar leva delegados e documentos em cascata.
 
-#### Os tipos de relatório vêm de `CongressDocument::tipos()`
+#### Os tipos de relatório são tabela, não código
 
-Credencial dos Delegados, Relatório de Atas, do Presidente, de Tesouraria, **Financeiro** e
-**Estatístico**. A chave (`financeiro`) é o que vai para o banco e não muda; o rótulo é o que
-aparece na tela.
+`congress_document_types` + `CongressDocumentTypeResource` (painel da diretoria, grupo
+"Inscrições"). Semeada pela migration com os sete tipos atuais: Credencial dos Delegados,
+Relatório de Atas, do Presidente, de Tesouraria, Financeiro, Estatístico e **Cadastro da
+Nova Diretoria**.
+
+Era um array em `CongressDocument::tipos()`, então acrescentar um relatório exigia deploy —
+mesma história dos modelos de formulário, que eram uma classe PHP e viraram linha no banco
+pelo mesmo motivo: é a diretoria que decide o que a UMP precisa enviar, e isso muda de ano
+para ano.
+
+- **A chave não muda depois de criada.** É ela que vai para
+  `congress_documents.document_type`. É gerada do nome na criação
+  (`chaveParaRotulo()`, com sufixo numérico em caso de colisão), não é campo do formulário, e
+  na edição aparece desabilitada. Renomeá-la deixaria os documentos já enviados órfãos.
+- **Desativar é o caminho para tirar da lista**, não apagar: o documento enviado antes
+  continua no banco e precisa de rótulo. Por isso `tipos()` devolve só os ativos e
+  `tipoLabel()` consulta todos. Apagar um tipo **em uso** é recusado na listagem.
+- **A lista é memorizada no container**, uma consulta por requisição, e derrubada por
+  `CongressDocumentType::booted()` ao salvar. Em propriedade estática ela sobreviveria ao fim
+  do teste enquanto o banco é revertido, e o teste seguinte leria uma lista que já não
+  existe.
 
 **A lista estava em dois lugares e só um deles era uma lista.** O `/ump` tinha as opções
 escritas no `Select`; o painel da federação imprimia a chave crua em caixa alta
@@ -831,6 +849,7 @@ Decisões que não são óbvias:
 | `DelegadoComContaTest` | o atalho "Já tem conta no site?": a lista só com membros da própria UMP (fora quem é de outra e quem não escolheu igreja), escolher preenchendo nome e e-mail, id de outra UMP não preenchendo nada, o caminho inteiro gravando o delegado vinculado, o vínculo seguindo o e-mail e não a escolha, quem não tem conta digitado à mão e amarrado quando a conta nasce, e admin sem igreja não vendo o atalho |
 | `InscricaoDuplicadaTest` | a mesma pessoa pelos dois caminhos: a lista do `/ump` marcando quem já se inscreveu sozinho (e só neste congresso), envio recusado no Criar e no Editar com o erro na linha da pessoa, delegação limpa passando; e do lado do site, o painel "Sua UMP já te inscreveu" no lugar do formulário, `salvarDados()` recusando mesmo forçado, casamento por e-mail para delegado sem conta, quem está fora se inscrevendo normalmente, duplicidade já gravada não escondendo a inscrição da pessoa, e delegação de outro congresso não bloqueando |
 | `ListaDeInscritosTest` | o documento de assinaturas: delegação e inscrição pelo site na mesma lista, um grupo por igreja na ordem da home, participantes em ordem alfabética, categoria do delegado vinda da UMP e a de quem veio pelo site vinda da resposta (com "Não informado" quando falta), duplicidade já gravada virando uma linha só, sem-igreja num grupo no fim, recorte de um congresso só, evento vazio não quebrando, o PDF saindo para a diretoria e barrado para usuário comum, presidente de UMP e deslogado, e o botão na listagem apontando para o congresso escolhido |
+| `TiposDeDocumentoTest` | os tipos de documento como tabela: a migration semeando as chaves antigas e o "Cadastro da Nova Diretoria", tipo novo aparecendo para a UMP sem deploy, desativado saindo da lista mas mantendo o rótulo, ordem respeitada, chave apagada não derrubando a tela, a lista relida quando a diretoria muda, cadastro pelo painel gerando a chave no servidor, chave fora do formulário e sem colisão, chave imutável na edição, exclusão barrada em tipo já usado e liberada em tipo sem uso, as três telas abrindo e usuário comum barrado |
 | `EdicaoDeUsuarioTest` | os cargos gravados pelo painel: marcar e desmarcar presidente persistindo, promover a admin, criar já com cargo, o cargo liberando mesmo o painel da UMP, voltar para a listagem ao salvar, e as travas que continuam (cargo fora do mass assignment, último admin não rebaixado) |
 | `PixPayloadTest` | estrutura do BR Code, valor, normalização de acento/tamanho, CRC |
 
@@ -1125,6 +1144,9 @@ lança exceção se `APP_ENV=production` — ele criava um admin com e-mail `a@a
 `git pull` sozinho **não basta**: `vendor/`, `public/build/` e as migrations ficam fora do
 git. A ordem é backup do banco → `composer install --no-dev` → `npm ci && npm run build` →
 `php artisan migrate --force` → `optimize:clear` e recache.
+
+> **Esta leva tem migration**: `create_congress_document_types_table`, que cria a tabela e
+> já a semeia com os tipos de documento existentes. O `migrate --force` não é opcional aqui.
 
 > O `composer install` passou a ser obrigatório também por causa do **dompdf**, que entrou
 > para a lista de inscritos do congresso. Sem ele, o botão "Emitir documento com inscritos"
