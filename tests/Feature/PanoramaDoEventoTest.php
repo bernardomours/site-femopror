@@ -6,6 +6,7 @@ use App\Filament\Pages\Dashboard;
 use App\Filament\Widgets\PanoramaDoEventoGraficos;
 use App\Filament\Widgets\PanoramaDoEventoTotais;
 use App\Models\Church;
+use App\Models\CongressSubscription;
 use App\Models\Event;
 use App\Models\Registration;
 use App\Models\User;
@@ -33,7 +34,7 @@ class PanoramaDoEventoTest extends TestCase
         ]);
     }
 
-    private function inscrever(Event $evento, ?Church $igreja, array $respostas, string $status = 'pending', float $valor = 20): Registration
+    private function inscrever(Event $evento, ?Church $igreja, array $respostas, string $status = 'pending', float $valor = 20, ?string $email = null): Registration
     {
         return Registration::factory()->create([
             'event_id' => $evento->id,
@@ -42,6 +43,20 @@ class PanoramaDoEventoTest extends TestCase
             'payment_status' => $status,
             'amount_paid' => $valor,
             'custom_answers' => $respostas,
+            ...($email ? ['email' => $email] : []),
+        ]);
+    }
+
+    /** Um delegado credenciado pela UMP, pelo painel `/ump`. */
+    private function delegado(Event $evento, Church $igreja, string $email): void
+    {
+        CongressSubscription::firstOrCreate(
+            ['church_id' => $igreja->id, 'event_id' => $evento->id],
+            ['status' => 'pendente', 'receipt_path' => 'congress-receipts/pix.pdf'],
+        )->delegates()->create([
+            'name' => 'Delegado '.$email,
+            'email' => $email,
+            'type' => 'delegado',
         ]);
     }
 
@@ -223,6 +238,132 @@ class PanoramaDoEventoTest extends TestCase
 
         $this->assertSame(1, PanoramaDoEvento::para($copa)->totais()['inscritos']);
         $this->assertSame(2, PanoramaDoEvento::para($outro)->totais()['inscritos']);
+    }
+
+    // ------------------------------------------- a delegação enviada pelo /ump
+
+    /**
+     * O congresso recebe gente por dois caminhos, e o painel contava só um.
+     *
+     * A delegação que a UMP envia pelo `/ump` não gera `registrations`: são
+     * linhas de `delegates`, penduradas na inscrição da igreja. Contando só as
+     * inscrições individuais, o painel mostrava 8 onde a tela de Inscrição -
+     * Congresso mostrava 13, e a folha de assinaturas levava os 13.
+     */
+    public function test_a_delegacao_da_ump_entra_na_contagem_de_inscritos(): void
+    {
+        $congresso = Event::factory()->congress()->create();
+        $planalto = Church::factory()->create();
+
+        $this->delegado($congresso, $planalto, 'ana@exemplo.test');
+        $this->delegado($congresso, $planalto, 'bia@exemplo.test');
+        $this->inscrever($congresso, Church::factory()->create(), []);
+
+        $t = PanoramaDoEvento::para($congresso)->totais();
+
+        $this->assertSame(3, $t['inscritos']);
+        $this->assertSame(2, $t['pela_delegacao']);
+        $this->assertSame(1, $t['pelo_site']);
+    }
+
+    public function test_o_grafico_por_igreja_conta_a_delegacao(): void
+    {
+        // A UMP que mandou a delegação inteira pelo painel é justamente a que
+        // sumia do gráfico: nenhum dos seus participantes é `registration`.
+        $congresso = Event::factory()->congress()->create();
+        $planalto = Church::factory()->create(['name' => 'IP do Planalto']);
+        $central = Church::factory()->create(['name' => 'IP Central']);
+
+        $this->delegado($congresso, $planalto, 'ana@exemplo.test');
+        $this->delegado($congresso, $planalto, 'bia@exemplo.test');
+        $this->inscrever($congresso, $central, []);
+
+        $grafico = collect(PanoramaDoEvento::para($congresso)->graficos())
+            ->firstWhere('titulo', 'Inscritos por igreja');
+
+        $this->assertSame(['IP do Planalto', 'IP Central'], $grafico['rotulos']);
+        $this->assertSame([2, 1], $grafico['valores']);
+    }
+
+    public function test_duplicidade_ja_gravada_conta_uma_pessoa_so(): void
+    {
+        /*
+         * As duas pontas barram o caso novo, mas quem já estava nas duas
+         * origens continua no banco. Somar as duas listas sem conferir
+         * inflaria o painel, e a diretoria compraria lanche a mais.
+         */
+        $congresso = Event::factory()->congress()->create();
+        $igreja = Church::factory()->create();
+
+        $this->delegado($congresso, $igreja, 'ana@exemplo.test');
+        $this->inscrever($congresso, $igreja, [], email: 'ana@exemplo.test');
+
+        $t = PanoramaDoEvento::para($congresso)->totais();
+
+        $this->assertSame(1, $t['inscritos']);
+        // Fica a da delegação: é o documento oficial que a UMP enviou.
+        $this->assertSame(1, $t['pela_delegacao']);
+        $this->assertSame(0, $t['pelo_site']);
+    }
+
+    public function test_o_dinheiro_continua_sendo_o_da_inscricao_individual(): void
+    {
+        /*
+         * A UMP paga o lote dela com um comprovante só, e o sistema não guarda
+         * o valor desse lote: `congress_subscriptions` tem comprovante e
+         * situação, não preço. Rateá-lo aqui seria inventar número.
+         */
+        $congresso = Event::factory()->congress()->create();
+        $igreja = Church::factory()->create();
+
+        $this->delegado($congresso, $igreja, 'ana@exemplo.test');
+        $this->inscrever($congresso, $igreja, [], 'paid', 30);
+
+        $t = PanoramaDoEvento::para($congresso)->totais();
+
+        $this->assertSame(2, $t['inscritos']);
+        $this->assertSame(30.0, $t['arrecadado']);
+        $this->assertSame(0.0, $t['a_receber']);
+    }
+
+    public function test_grafico_de_pergunta_avisa_que_conta_so_quem_veio_pelo_site(): void
+    {
+        // Quem vem pela delegação não preenche o formulário: sem o aviso, o
+        // gráfico somaria menos que o cartão "Inscritos" logo acima.
+        $congresso = Event::factory()->congress()->create([
+            'custom_fields' => [['question' => 'Tamanho da camisa?', 'type' => 'select', 'options' => "P\nM"]],
+        ]);
+        $igreja = Church::factory()->create();
+
+        $this->inscrever($congresso, $igreja, ['Tamanho da camisa?' => 'M']);
+
+        $semDelegacao = collect(PanoramaDoEvento::para($congresso)->graficos())
+            ->firstWhere('titulo', 'Tamanho da camisa?');
+
+        $this->assertStringNotContainsString('apenas inscrições pelo site', $semDelegacao['subtitulo']);
+
+        $this->delegado($congresso, $igreja, 'ana@exemplo.test');
+
+        $comDelegacao = collect(PanoramaDoEvento::para($congresso)->graficos())
+            ->firstWhere('titulo', 'Tamanho da camisa?');
+
+        $this->assertStringContainsString('apenas inscrições pelo site', $comDelegacao['subtitulo']);
+    }
+
+    public function test_os_cartoes_dizem_de_onde_vem_cada_inscrito(): void
+    {
+        $congresso = Event::factory()->congress()->create();
+        $igreja = Church::factory()->create();
+
+        $this->delegado($congresso, $igreja, 'ana@exemplo.test');
+        $this->delegado($congresso, $igreja, 'bia@exemplo.test');
+        $this->inscrever($congresso, $igreja, [], 'pending', 80);
+
+        Livewire::actingAs(User::factory()->create(['is_admin' => true]))
+            ->test(PanoramaDoEventoTotais::class, ['pageFilters' => ['eventId' => $congresso->id]])
+            ->assertSee('2 pela delegação · 1 pelo site')
+            // Sem isto, a tesouraria lê "A receber" como o congresso inteiro.
+            ->assertSee('Inscrições pelo site pendentes');
     }
 
     // ------------------------------------------------------------- tela

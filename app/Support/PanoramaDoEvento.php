@@ -29,6 +29,7 @@ class PanoramaDoEvento
     private function __construct(
         public readonly Event $evento,
         private readonly Collection $inscricoes,
+        private readonly Collection $participantes,
     ) {}
 
     public static function para(Event $evento): self
@@ -43,19 +44,48 @@ class PanoramaDoEvento
             ->where('event_id', $evento->id)
             ->get(['id', 'church_id', 'payment_status', 'amount_paid', 'receipt_path', 'custom_answers']);
 
-        return new self($evento, $inscricoes);
+        /*
+         * Quem vai ao evento são as duas origens somadas: a inscrição feita na
+         * página do evento e a delegação que a UMP enviou pelo `/ump`. Contar
+         * só `registrations` deixava a delegação inteira de fora do painel, e
+         * o número de inscritos não batia nem com a tela de Inscrição -
+         * Congresso nem com a folha de assinaturas.
+         *
+         * A lista vem de `ListaDeInscritos` e não de uma consulta daqui: é a
+         * mesma gente da folha de assinaturas, com a mesma regra de
+         * duplicidade. Duas implementações divergiriam, e o sintoma seria o
+         * painel e o documento oficial discordando sobre quantos vêm.
+         */
+        return new self($evento, $inscricoes, ListaDeInscritos::participantes($evento));
     }
 
     // ------------------------------------------------------------- totais
 
-    /** @return array{inscritos: int, confirmados: int, aguardando: int, arrecadado: float, a_receber: float} */
+    /**
+     * @return array{
+     *     inscritos: int, pela_delegacao: int, pelo_site: int,
+     *     confirmados: int, aguardando: int, arrecadado: float, a_receber: float,
+     * }
+     */
     public function totais(): array
     {
         $confirmadas = $this->inscricoes->filter(fn (Registration $i) => $i->payment_status === 'paid');
         $canceladas = $this->inscricoes->filter(fn (Registration $i) => $i->payment_status === 'failed');
 
         return [
-            'inscritos' => $this->inscricoes->count(),
+            'inscritos' => $this->participantes->count(),
+            'pela_delegacao' => $this->pelaDelegacao(),
+            // Pela diferença, e não por `$this->inscricoes->count()`: quem está
+            // nas duas origens já foi descontado, e as duas parcelas precisam
+            // somar o total exibido.
+            'pelo_site' => $this->participantes->count() - $this->pelaDelegacao(),
+
+            /*
+             * Daqui para baixo é sobre **dinheiro de inscrição individual**. A
+             * delegação é paga em lote pela UMP, com um comprovante só, e o
+             * sistema não guarda o valor desse lote: entrar na conta aqui seria
+             * inventar número. O widget diz isso na descrição dos cartões.
+             */
             'confirmados' => $confirmadas->count(),
             'aguardando' => $this->inscricoes->count() - $confirmadas->count() - $canceladas->count(),
             'arrecadado' => (float) $confirmadas->sum(fn (Registration $i) => $i->valorCobrado()),
@@ -64,6 +94,13 @@ class PanoramaDoEvento
                 ->reject(fn (Registration $i) => in_array($i->payment_status, ['paid', 'failed'], true))
                 ->sum(fn (Registration $i) => $i->valorCobrado()),
         ];
+    }
+
+    private function pelaDelegacao(): int
+    {
+        return $this->participantes
+            ->where('origem', ListaDeInscritos::ORIGEM_UMP)
+            ->count();
     }
 
     // ------------------------------------------------------------ gráficos
@@ -100,13 +137,18 @@ class PanoramaDoEvento
         return array_values(array_filter($graficos, fn (array $g) => $g['valores'] !== []));
     }
 
+    /**
+     * De onde vem cada participante, somando as duas origens.
+     *
+     * A igreja do delegado é a da UMP que o enviou; a de quem se inscreveu
+     * sozinho é a que ele escolheu na inscrição. Antes só a segunda entrava, e
+     * uma UMP que mandou a delegação inteira pelo `/ump` não aparecia no
+     * gráfico — justamente a que fez o trabalho completo.
+     */
     private function porIgreja(): array
     {
-        $nomes = \App\Models\Church::whereIn('id', $this->inscricoes->pluck('church_id')->filter()->unique())
-            ->pluck('name', 'id');
-
-        $contagem = $this->inscricoes
-            ->countBy(fn (Registration $i) => $nomes[$i->church_id] ?? 'Sem igreja informada')
+        $contagem = $this->participantes
+            ->countBy(fn (array $p) => $p['igreja'])
             ->sortDesc();
 
         return $this->montar(
@@ -185,6 +227,16 @@ class PanoramaDoEvento
         $subtitulo = $limitado
             ? 'As 10 respostas mais frequentes'
             : 'Respostas marcadas na inscrição';
+
+        /*
+         * Quem vem pela delegação da UMP não preenche o formulário do site,
+         * então não tem resposta nenhuma para contar. Sem este aviso, o
+         * gráfico somaria menos gente que o cartão "Inscritos" logo acima e
+         * pareceria que faltou resposta de alguém.
+         */
+        if ($this->pelaDelegacao() > 0) {
+            $subtitulo .= ' · apenas inscrições pelo site';
+        }
 
         if ($semResposta > 0) {
             $subtitulo .= ' · '.$semResposta.' sem resposta';

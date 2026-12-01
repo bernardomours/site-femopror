@@ -40,11 +40,12 @@ class ListaDeInscritosTest extends TestCase
         $inscricao->delegates()->create(['name' => $nome, 'email' => $email, 'type' => $tipo]);
     }
 
-    private function inscritoPeloSite(Event $evento, ?Church $igreja, string $nome, string $email, array $respostas = []): Registration
+    private function inscritoPeloSite(Event $evento, ?Church $igreja, string $nome, string $email, array $respostas = [], ?User $conta = null): Registration
     {
         return Registration::create([
             'event_id' => $evento->id,
             'church_id' => $igreja?->id,
+            'user_id' => $conta?->id,
             'name' => $nome,
             'email' => $email,
             'phone' => '84999990000',
@@ -223,20 +224,153 @@ class ListaDeInscritosTest extends TestCase
         $this->assertSame(ListaDeInscritos::SEM_IGREJA, end($dados['igrejas'])['nome']);
     }
 
+    // ------------------------------------------- o nome que vai para a folha
+
+    private function assú(): Church
+    {
+        return Church::factory()->create(['name' => 'Igreja Presbiteriana de Assú']);
+    }
+
+    public function test_nome_digitado_em_caixa_alta_sai_arrumado(): void
+    {
+        /*
+         * Quem preenche o formulário com o caps lock ligado aparecia gritando
+         * no meio de uma lista em caixa normal, e as partículas subiam junto
+         * ("De Freitas"), que não é como nome português se escreve.
+         */
+        $evento = $this->congresso();
+        $igreja = $this->assú();
+
+        $this->delegado($evento, $igreja, 'ERICK PATRICK BORGES DE FREITAS', 'erick@exemplo.test');
+
+        $this->assertSame(
+            ['Erick Patrick Borges de Freitas'],
+            $this->nomesDe(ListaDeInscritos::paraEvento($evento), 'Igreja Presbiteriana de Assú'),
+        );
+    }
+
+    public function test_o_nome_sai_da_conta_quando_ela_existe(): void
+    {
+        // A pessoa completou o nome no perfil depois de se inscrever, e a
+        // folha continuava com a cópia do dia da inscrição.
+        $evento = $this->congresso();
+        $igreja = $this->assú();
+
+        $conta = User::factory()->create([
+            'name' => 'Bernardo Moura Bandeira Araújo',
+            'email' => 'bernardo@exemplo.test',
+        ]);
+
+        $this->inscritoPeloSite($evento, $igreja, 'Bernardo Moura', 'bernardo@exemplo.test', [], $conta);
+
+        $this->assertSame(
+            ['Bernardo Moura Bandeira Araújo'],
+            $this->nomesDe(ListaDeInscritos::paraEvento($evento), 'Igreja Presbiteriana de Assú'),
+        );
+    }
+
+    public function test_o_nome_da_conta_vale_tambem_para_o_delegado(): void
+    {
+        // Aqui a cópia gravada nem foi a pessoa que digitou: foi o presidente
+        // da UMP, de cabeça, cadastrando a delegação inteira.
+        $evento = $this->congresso();
+        $igreja = $this->assú();
+
+        User::factory()->create(['name' => 'Ana Carolina de Souza', 'email' => 'ana@exemplo.test']);
+        $this->delegado($evento, $igreja, 'ana', 'ana@exemplo.test');
+
+        $this->assertSame(
+            ['Ana Carolina de Souza'],
+            $this->nomesDe(ListaDeInscritos::paraEvento($evento), 'Igreja Presbiteriana de Assú'),
+        );
+    }
+
+    public function test_quem_ainda_nao_tem_conta_mantem_o_nome_cadastrado(): void
+    {
+        // O caso normal da delegação: a UMP cadastra antes de o jovem criar o
+        // acesso. Sem conta não há de onde tirar nome mais novo.
+        $evento = $this->congresso();
+        $igreja = $this->assú();
+
+        $this->delegado($evento, $igreja, 'joão pedro da silva', 'jp@exemplo.test');
+
+        $this->assertSame(
+            ['João Pedro da Silva'],
+            $this->nomesDe(ListaDeInscritos::paraEvento($evento), 'Igreja Presbiteriana de Assú'),
+        );
+    }
+
+    // ------------------------------------------------------- a categoria
+
+    /** @return list<string> */
+    private function categoriasDe(array $dados, string $igreja): array
+    {
+        foreach ($dados['igrejas'] as $g) {
+            if ($g['nome'] === $igreja) {
+                return array_column($g['participantes'], 'categoria');
+            }
+        }
+
+        return [];
+    }
+
+    public function test_a_categoria_sai_mesmo_com_a_pergunta_redigida_de_outro_jeito(): void
+    {
+        /*
+         * Quem monta o formulário é a diretoria, e ela escreve diferente a
+         * cada ano. Exigir que a pergunta citasse delegado **e** visitante
+         * deixou uma folha inteira saindo com "Não informado".
+         */
+        $evento = $this->congresso();
+        $igreja = $this->assú();
+
+        $this->inscritoPeloSite($evento, $igreja, 'Ana', 'ana@exemplo.test', [
+            // O rótulo da opção também é escolha da diretoria: sai como está.
+            'Qual a sua categoria no congresso?' => 'Delegado da UMP local',
+        ]);
+
+        $this->assertSame(['Delegado da UMP local'], $this->categoriasDe(ListaDeInscritos::paraEvento($evento), 'Igreja Presbiteriana de Assú'));
+    }
+
+    public function test_a_categoria_sai_da_resposta_quando_nenhuma_pergunta_ajuda(): void
+    {
+        $evento = $this->congresso();
+        $igreja = $this->assú();
+
+        $this->inscritoPeloSite($evento, $igreja, 'Ana', 'ana@exemplo.test', [
+            'Tamanho da camisa?' => 'M',
+            'Como você participa do evento?' => 'Visitante',
+        ]);
+
+        $this->assertSame(['Visitante'], $this->categoriasDe(ListaDeInscritos::paraEvento($evento), 'Igreja Presbiteriana de Assú'));
+    }
+
+    public function test_sem_nenhuma_resposta_de_categoria_continua_nao_informado(): void
+    {
+        // Inscrição anterior à pergunta existir. Aí "Não informado" é verdade,
+        // e coluna em branco na folha impressa pareceria erro de geração.
+        $evento = $this->congresso();
+        $igreja = $this->assú();
+
+        $this->inscritoPeloSite($evento, $igreja, 'Ana', 'ana@exemplo.test', ['Tamanho da camisa?' => 'M']);
+
+        $this->assertSame(['Não informado'], $this->categoriasDe(ListaDeInscritos::paraEvento($evento), 'Igreja Presbiteriana de Assú'));
+    }
+
     public function test_a_lista_e_de_um_congresso_so(): void
     {
         $evento = $this->congresso();
         $outro = Event::factory()->congress()->create(['title' => 'Congresso passado']);
         $igreja = Church::factory()->create(['name' => 'Igreja Presbiteriana de Assú']);
 
-        $this->delegado($evento, $igreja, 'Deste ano', 'a@exemplo.test');
+        $this->delegado($evento, $igreja, 'Ana Deste Ano', 'a@exemplo.test');
         $this->delegado($outro, $igreja, 'Do ano passado', 'b@exemplo.test');
         $this->inscritoPeloSite($outro, $igreja, 'Site do passado', 'c@exemplo.test');
 
         $dados = ListaDeInscritos::paraEvento($evento);
 
         $this->assertSame(1, $dados['total']);
-        $this->assertSame(['Deste ano'], $this->nomesDe($dados, 'Igreja Presbiteriana de Assú'));
+        $this->assertSame(['Ana Deste Ano'], $this->nomesDe($dados, 'Igreja Presbiteriana de Assú'));
     }
 
     public function test_evento_sem_inscritos_nao_quebra(): void

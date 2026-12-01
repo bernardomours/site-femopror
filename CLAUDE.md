@@ -749,15 +749,31 @@ um PDF com os inscritos **separados por igreja** e uma linha para cada assinatur
 `resources/views/pdf/inscritos-congresso.blade.php`.
 
 - **Junta as duas origens**: a delegação enviada pelo `/ump` e a inscrição individual feita
-  na página do evento. Com uma só, metade das pessoas ficaria sem linha para assinar.
+  na página do evento. Com uma só, metade das pessoas ficaria sem linha para assinar. Quem
+  faz essa junção é `ListaDeInscritos::participantes()`, e o painel de Acompanhamento conta
+  pela mesma lista: é a mesma gente, e duas contas divergiriam.
 - **Duplicidade já gravada vira uma linha só.** As duas pontas hoje barram o caso novo (ver
   `InscricaoDuplicada`), mas o que já está no banco continua lá, e a pessoa teria duas
   linhas. Fica a da delegação, que é o documento oficial que a UMP enviou.
 - **A categoria de quem veio pelo site sai da resposta** ("Você vai como delegado ou
-  visitante?"), porque no congresso ela é pergunta, não coluna. A busca é pela pergunta que
-  fala de delegado **e** de visitante, então um congresso que redigiu o texto com outras
-  palavras continua funcionando. Sem resposta, sai "Não informado" — coluna em branco na
-  folha impressa parece erro de geração.
+  visitante?"), porque no congresso ela é pergunta, não coluna. **A procura não pode depender
+  da redação**: exigir que a pergunta citasse delegado *e* visitante deixou uma folha inteira
+  saindo com "Não informado", porque aquele congresso tinha perguntado de outro jeito — e
+  quem monta o formulário é a diretoria, que escreve diferente a cada ano. São três
+  tentativas, da mais específica para a mais frouxa: a pergunta cita os dois termos; cita um
+  deles ou fala em "categoria"; ou, sem pergunta que sirva, alguma **resposta** é "Delegado",
+  "Visitante" ou "Diretoria…". Só então sai "Não informado", que aí é verdade (inscrição
+  anterior à pergunta existir) — coluna em branco na folha impressa parece erro de geração.
+- **O nome vem da conta, não da cópia gravada.** `registrations.name` e `delegates.name` são
+  do dia da inscrição: quem completou o nome no perfil depois (*Bernardo Moura* → *Bernardo
+  Moura Bandeira Araújo*) continuava saindo com o antigo. No delegado é pior, porque o nome
+  nem foi ele quem digitou: foi o presidente da UMP, de cabeça. A conta é a fonte viva e é o
+  nome que a pessoa reconhece ao assinar; sem conta vinculada vale a cópia, que é o caso
+  normal da delegação cadastrada antes de o jovem criar o acesso.
+- **A caixa do nome é arrumada por `App\Support\NomeProprio`.** Quem preenche com o caps lock
+  ligado aparecia gritando no meio da lista (**ERICK PATRICK BORGES DE FREITAS**). As
+  partículas ficam em minúscula — *Borges de Freitas*, não *De Freitas* —, menos a primeira
+  palavra.
 - Igrejas ordenadas ignorando o prefixo "Igreja Presbiteriana", igual à home; quem não
   informou igreja cai num grupo próprio, **no fim**.
 - A rota confere `is_admin` no controller: a folha traz o nome de todo inscrito de todas as
@@ -790,6 +806,23 @@ tamanho de camisa ou o que a diretoria cadastrar amanhã aparecem sem deploy. Fi
 existe em qualquer evento: inscritos por igreja, e a delegação (delegados oficiais ×
 visitantes) quando `is_congress`. A conta mora em **`App\Support\PanoramaDoEvento`**, fora do
 widget, pelo mesmo motivo das outras contas do projeto.
+
+**Inscrito é quem vem pelos dois caminhos.** "Inscritos" e o gráfico por igreja contavam só
+`registrations`, então a delegação enviada pelo `/ump` ficava inteira de fora: o painel
+mostrava 8 onde a tela de Inscrição - Congresso mostrava 13, e uma UMP que mandou a delegação
+completa — a que fez o trabalho direito — não aparecia no gráfico. A lista vem de
+**`ListaDeInscritos::participantes()`**, a mesma da folha de assinaturas, com a mesma regra de
+duplicidade: duas implementações divergiriam, e o sintoma seria o painel e o documento oficial
+discordando sobre quantos vêm. O cartão mostra a divisão (*"5 pela delegação · 8 pelo site"*).
+
+- **Dinheiro continua sendo só o da inscrição individual.** A UMP paga o lote dela com um
+  comprovante só, e `congress_subscriptions` guarda comprovante e situação, **não valor**:
+  rateá-lo aqui seria inventar número. Por isso, havendo delegação, os três cartões de
+  pagamento dizem "pelo site" na descrição — sem isso a tesouraria leria "A receber" como se
+  fosse o congresso inteiro.
+- **Gráfico de pergunta ganha o aviso "apenas inscrições pelo site"** quando há delegação:
+  quem vem pela UMP não preenche o formulário, então a soma das colunas fica abaixo do cartão
+  "Inscritos" logo acima e pareceria resposta faltando.
 
 Decisões que não são óbvias:
 
@@ -837,7 +870,7 @@ Decisões que não são óbvias:
 | `TrocaDeComprovanteTest` | PDF aceito e tipo proibido recusado, participante abrindo o próprio comprovante, troca substituindo e apagando o arquivo antigo, sem reenviar e-mail e sem mexer no valor, troca barrada depois da confirmação (inclusive quando a confirmação acontece no meio) e na inscrição de outra pessoa |
 | `AuditoriaSegurancaTest` | as quatro frentes: tetos de requisição (e a checagem de que as rotas sensíveis declaram `throttle`), payload de SQL sobrevivendo como texto, cada área restrita recusando usuário comum e visitante, arquivo privado só com assinatura válida, HTML sem dados de outro participante, e o inventário de propriedades públicas do componente de inscrição |
 | `FluxoInscricaoCopaTest` | o caminho inteiro de um evento avulso: os dois botões para quem está deslogado, criar conta e voltar para o evento, entrar e voltar, alternar sem perder o destino, open redirect recusado, esportes somando no valor, QR cobrando o valor salvo e acompanhando a alteração, comprovante no disco privado, e-mail só depois do comprovante, falha de SMTP não derrubando a inscrição |
-| `PanoramaDoEventoTest` | o painel de acompanhamento: cada pergunta do evento virando gráfico sozinha, pergunta nova aparecendo sem deploy, checkbox contando marcação e não inscrição, opção renomeada sem zerar o histórico, texto livre limitado às mais frequentes, sem-resposta fora do gráfico, inscrito sem igreja, caixa confirmado × a receber, recorte de um evento só, seletor preenchido e usuário comum barrado |
+| `PanoramaDoEventoTest` | o painel de acompanhamento: cada pergunta do evento virando gráfico sozinha, pergunta nova aparecendo sem deploy, checkbox contando marcação e não inscrição, opção renomeada sem zerar o histórico, texto livre limitado às mais frequentes, sem-resposta fora do gráfico, inscrito sem igreja, caixa confirmado × a receber, recorte de um evento só, seletor preenchido e usuário comum barrado; mais a delegação do `/ump` entrando na contagem e no gráfico por igreja, duplicidade já gravada contando uma vez, dinheiro seguindo só a inscrição individual, o aviso nos gráficos de pergunta e a divisão nos cartões |
 | `DiretoriaDaUmpTest` | a diretoria preenchida pelo presidente: grava na própria igreja e nasce ativa, abre já preenchida, salvar de novo atualiza em vez de duplicar, presidente obrigatório, `church_id`/`is_active` fora do formulário, diretoria de outra igreja intocada, admin sem igreja e membro comum barrados |
 | `CriarPresidenteTest` | o comando que dá acesso ao `/ump`: cria com igreja e cargo e a conta abre o painel, e-mail normalizado, senha com hash, senhas diferentes não criam conta, conta existente é promovida sem duplicar, recusar a confirmação não mexe em nada, admin da federação recusado, e sem igreja cadastrada explica em vez de quebrar |
 | `FormularioDeCongressoTest` | o formulário padrão: as perguntas aparecem, o padrão não repete nome/e-mail/WhatsApp/igreja, parênteses sem número não viram acréscimo, categoria gravada e valor fora da lista recusado, pergunta obrigatória barrando com mensagem legível, checkbox obrigatório exigindo marcação, opcional seguindo opcional, asterisco só na obrigatória, as telas de criar e editar evento abrindo (regressão do 500), e o congresso indo direto ao formulário |
@@ -848,7 +881,7 @@ Decisões que não são óbvias:
 | `DocumentosDoCongressoTest` | os relatórios da UMP: financeiro e estatístico na lista sem derrubar os antigos, tipo fora da lista não quebrando a tela, o presidente enviando os dois, as opções aparecendo no formulário, tipo forjado recusado, e a secretaria lendo o nome do relatório em vez da chave crua |
 | `DelegadoComContaTest` | o atalho "Já tem conta no site?": a lista só com membros da própria UMP (fora quem é de outra e quem não escolheu igreja), escolher preenchendo nome e e-mail, id de outra UMP não preenchendo nada, o caminho inteiro gravando o delegado vinculado, o vínculo seguindo o e-mail e não a escolha, quem não tem conta digitado à mão e amarrado quando a conta nasce, e admin sem igreja não vendo o atalho |
 | `InscricaoDuplicadaTest` | a mesma pessoa pelos dois caminhos: a lista do `/ump` marcando quem já se inscreveu sozinho (e só neste congresso), envio recusado no Criar e no Editar com o erro na linha da pessoa, delegação limpa passando; e do lado do site, o painel "Sua UMP já te inscreveu" no lugar do formulário, `salvarDados()` recusando mesmo forçado, casamento por e-mail para delegado sem conta, quem está fora se inscrevendo normalmente, duplicidade já gravada não escondendo a inscrição da pessoa, e delegação de outro congresso não bloqueando |
-| `ListaDeInscritosTest` | o documento de assinaturas: delegação e inscrição pelo site na mesma lista, um grupo por igreja na ordem da home, participantes em ordem alfabética, categoria do delegado vinda da UMP e a de quem veio pelo site vinda da resposta (com "Não informado" quando falta), duplicidade já gravada virando uma linha só, sem-igreja num grupo no fim, recorte de um congresso só, evento vazio não quebrando, o PDF saindo para a diretoria e barrado para usuário comum, presidente de UMP e deslogado, e o botão na listagem apontando para o congresso escolhido |
+| `ListaDeInscritosTest` | o documento de assinaturas: delegação e inscrição pelo site na mesma lista, um grupo por igreja na ordem da home, participantes em ordem alfabética, categoria do delegado vinda da UMP e a de quem veio pelo site vinda da resposta (com "Não informado" quando falta), duplicidade já gravada virando uma linha só, sem-igreja num grupo no fim, recorte de um congresso só, evento vazio não quebrando, o PDF saindo para a diretoria e barrado para usuário comum, presidente de UMP e deslogado, e o botão na listagem apontando para o congresso escolhido; mais o nome saindo da conta quando ela existe (inclusive no delegado) e a caixa arrumada com as partículas em minúscula, e a categoria achada pelos três caminhos |
 | `TiposDeDocumentoTest` | os tipos de documento como tabela: a migration semeando as chaves antigas e o "Cadastro da Nova Diretoria", tipo novo aparecendo para a UMP sem deploy, desativado saindo da lista mas mantendo o rótulo, ordem respeitada, chave apagada não derrubando a tela, a lista relida quando a diretoria muda, cadastro pelo painel gerando a chave no servidor, chave fora do formulário e sem colisão, chave imutável na edição, exclusão barrada em tipo já usado e liberada em tipo sem uso, as três telas abrindo e usuário comum barrado |
 | `EdicaoDeUsuarioTest` | os cargos gravados pelo painel: marcar e desmarcar presidente persistindo, promover a admin, criar já com cargo, o cargo liberando mesmo o painel da UMP, voltar para a listagem ao salvar, e as travas que continuam (cargo fora do mass assignment, último admin não rebaixado) |
 | `PixPayloadTest` | estrutura do BR Code, valor, normalização de acento/tamanho, CRC |
